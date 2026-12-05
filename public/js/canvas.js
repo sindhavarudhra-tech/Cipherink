@@ -27,6 +27,7 @@ class SketchPad {
 
   setCanDraw(enabled) {
     this.canDraw = Boolean(enabled);
+    this.canvas.style.pointerEvents = this.canDraw ? "auto" : "none";
     if (!this.canDraw) {
       this.isDrawing = false;
       this.activeStroke = null;
@@ -34,7 +35,12 @@ class SketchPad {
   }
 
   reset(strokes = []) {
-    this.strokes = Array.isArray(strokes) ? strokes : [];
+    this.strokes = Array.isArray(strokes)
+      ? strokes.map((s) => ({
+          ...s,
+          points: Array.isArray(s.points) ? [...s.points] : []
+        }))
+      : [];
     this.activeStroke = null;
     this.isDrawing = false;
     this.inkUsed = this.computeTotalLength(this.strokes);
@@ -54,6 +60,7 @@ class SketchPad {
   computeTotalLength(strokes) {
     let total = 0;
     for (const stroke of strokes) {
+      if (!stroke || !Array.isArray(stroke.points)) continue;
       for (let i = 1; i < stroke.points.length; i++) {
         const dx = stroke.points[i].x - stroke.points[i - 1].x;
         const dy = stroke.points[i].y - stroke.points[i - 1].y;
@@ -90,8 +97,8 @@ class SketchPad {
     const rect = this.canvas.getBoundingClientRect();
     const scaleX = this.canvas.width / rect.width;
     const scaleY = this.canvas.height / rect.height;
-    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
-    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+    const clientX = e.touches && e.touches[0] ? e.touches[0].clientX : e.clientX;
+    const clientY = e.touches && e.touches[0] ? e.touches[0].clientY : e.clientY;
     return {
       x: (clientX - rect.left) * scaleX,
       y: (clientY - rect.top) * scaleY
@@ -99,6 +106,11 @@ class SketchPad {
   }
 
   bindEvents() {
+    const end = () => {
+      this.isDrawing = false;
+      this.activeStroke = null;
+    };
+
     const start = (e) => {
       if (!this.canDraw) return;
       if (!this.isUnlimited() && this.inkUsed >= this.inkLimit) return;
@@ -115,7 +127,7 @@ class SketchPad {
     };
 
     const move = (e) => {
-      if (!this.isDrawing || !this.activeStroke) return;
+      if (!this.canDraw || !this.isDrawing || !this.activeStroke) return;
       e.preventDefault();
       const pt = this.getPoint(e);
       const prev = this.activeStroke.points[this.activeStroke.points.length - 1];
@@ -131,7 +143,7 @@ class SketchPad {
 
       const remainingInk = this.inkLimit - this.inkUsed;
       if (remainingInk <= 0) {
-        this.end();
+        end();
         return;
       }
 
@@ -145,17 +157,11 @@ class SketchPad {
           y: prev.y + (pt.y - prev.y) * ratio
         });
         this.inkUsed = this.inkLimit;
-        this.isDrawing = false;
-        this.activeStroke = null;
+        end();
       }
 
       this.updateInkUI();
       this.redraw();
-    };
-
-    const end = () => {
-      this.isDrawing = false;
-      this.activeStroke = null;
     };
 
     this.canvas.addEventListener("mousedown", start);
@@ -173,7 +179,7 @@ class SketchPad {
     this.ctx.lineJoin = "round";
 
     for (const stroke of this.strokes) {
-      if (!stroke.points || stroke.points.length === 0) continue;
+      if (!stroke || !stroke.points || stroke.points.length === 0) continue;
       this.ctx.strokeStyle = stroke.color || "#171717";
       this.ctx.lineWidth = stroke.width || 5;
       this.ctx.fillStyle = stroke.color || "#171717";
