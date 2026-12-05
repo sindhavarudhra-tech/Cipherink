@@ -1,4 +1,6 @@
 const http = require("http");
+const fs = require("fs");
+const path = require("path");
 const { WebSocketServer, WebSocket } = require("ws");
 const { Redis } = require("@upstash/redis");
 const { drawFreshWords } = require("../data/words");
@@ -547,9 +549,6 @@ wss.on("connection", (ws) => {
   });
 });
 
-const fs = require("fs");
-const path = require("path");
-
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
@@ -589,5 +588,12 @@ server.on("upgrade", (req, socket, head) => {
     wss.emit("connection", ws, req);
   });
 });
+
+if (require.main === module || process.env.VERCEL) {
+  const port = process.env.PORT || 3000;
+  server.listen(port, () => {
+    console.log(`CIPHERINK listening on ${port}`);
+  });
+}
 
 module.exports = server;
