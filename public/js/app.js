@@ -330,18 +330,14 @@ function renderGame(state) {
   if (state.phase === "drawing") {
     const spyLabel = isActiveSpymaster
       ? "YOUR TURN TO DRAW"
-      : `${activeSpy ? activeSpy.name : teamName + " Spymaster"} IS DRAWING`;
+      : `${activeSpy ? activeSpy.name.toUpperCase() : teamName + " SPYMASTER"} IS DRAWING`;
     document.getElementById("turn-team-label").textContent = `${teamName} TURN · ${spyLabel}`;
-    document.getElementById("turn-phase-label").textContent =
-      "Canvas reveals once Spymaster locks in clue";
     passBtn.classList.add("hidden");
   } else {
     const guesserLabel = isActiveGuesser
       ? "YOUR TURN TO GUESS"
-      : `${activeGuessers.join(", ") || teamName + " Guessers"} GUESSING`;
+      : `${activeGuessers.join(", ").toUpperCase() || teamName + " GUESSERS"} GUESSING`;
     document.getElementById("turn-team-label").textContent = `${teamName} TURN · ${guesserLabel}`;
-    document.getElementById("turn-phase-label").textContent =
-      `Clue: ${state.clueNumber} · ${state.guessesRemaining} guess(es) remaining`;
     passBtn.classList.toggle("hidden", !isActiveGuesser);
   }
 
@@ -377,12 +373,18 @@ function renderGame(state) {
   const overlayText = document.getElementById("overlay-text");
   const spyControls = document.getElementById("spymaster-controls");
 
+  const strictlyCanDraw = Boolean(
+    state.phase === "drawing" &&
+    isActiveSpymaster &&
+    Number(state.timeLeft) > 0
+  );
+
   if (state.phase === "drawing") {
-    if (isActiveSpymaster) {
+    if (strictlyCanDraw) {
       overlay.classList.add("hidden");
       spyControls.classList.remove("hidden");
       sketchPad.setCanDraw(true);
-      if (sketchPad.strokes.length === 0 && state.strokes.length > 0) {
+      if (sketchPad.strokes.length === 0 && Array.isArray(state.strokes) && state.strokes.length > 0) {
         sketchPad.reset(state.strokes);
       }
     } else {
