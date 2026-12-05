@@ -307,7 +307,7 @@ function renderLobby(state) {
 function renderGame(state) {
   setTurnBackground(state);
 
-  const me = state.players.find((p) => p.id === sessionId);
+  const me = state.players.find((p) => p.id === state.hostId);
   const isMyTeamTurn = me && me.team === state.turnTeam;
   const isActiveSpymaster = isMyTeamTurn && me.role === "spymaster" && state.phase === "drawing";
   const isActiveGuesser = isMyTeamTurn && me.role === "guesser" && state.phase === "guessing";
