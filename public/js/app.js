@@ -249,7 +249,10 @@ function renderLobby(state) {
     const li = document.createElement("li");
     li.className = "roster-item";
     const nameSpan = document.createElement("span");
-    nameSpan.textContent = p.name + (p.id === sessionId ? " (Host)" : "");
+    const tags = [];
+    if (p.id === state.hostId) tags.push("Host");
+    if (p.id === sessionId) tags.push("You");
+    nameSpan.textContent = p.name + (tags.length ? ` (${tags.join(" · ")})` : "");
 
     const roleSpan = document.createElement("span");
     roleSpan.className = `role-tag ${p.role === "spymaster" ? "spy" : ""}`;
@@ -262,7 +265,7 @@ function renderLobby(state) {
     else blueList.appendChild(li);
   });
 
-  const isHost = sessionId === state.hostId;
+  const isHost = Boolean(sessionId && sessionId === state.hostId);
   const drawSelect = document.getElementById("setting-draw-time");
   const inkSelect = document.getElementById("setting-ink-limit");
   const teamSelect = document.getElementById("setting-starting-team");

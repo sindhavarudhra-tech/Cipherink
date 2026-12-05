@@ -22,6 +22,10 @@ function roomKey(code) {
   return `cipherink:room:${code}`;
 }
 
+function makeSessionId() {
+  return `sess_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
 async function getRoom(code) {
   if (!code) return null;
   if (redis) {
@@ -212,7 +216,6 @@ module.exports = async (req, res) => {
   }
 
   const action = body.action;
-  const sessionId = body.sessionId || `sess_${Math.random().toString(36).slice(2, 12)}`;
 
   if (action === "create_room") {
     const cleanName = (body.nickname || "").trim().slice(0, 18);
@@ -221,6 +224,7 @@ module.exports = async (req, res) => {
       return;
     }
 
+    const sessionId = makeSessionId();
     let code = generateRoomCode();
     while (await getRoom(code)) {
       code = generateRoomCode();
@@ -290,11 +294,11 @@ module.exports = async (req, res) => {
       return;
     }
 
+    const sessionId = makeSessionId();
     const redCount = room.players.filter((p) => p.team === "red").length;
     const blueCount = room.players.filter((p) => p.team === "blue").length;
     const team = redCount <= blueCount ? "red" : "blue";
 
-    room.players = room.players.filter((p) => p.id !== sessionId);
     room.players.push({
       id: sessionId,
       name: cleanName,
@@ -313,6 +317,7 @@ module.exports = async (req, res) => {
     return;
   }
 
+  const sessionId = body.sessionId;
   const code = (body.code || "").trim().toUpperCase();
   const room = await getRoom(code);
   if (!room) {
