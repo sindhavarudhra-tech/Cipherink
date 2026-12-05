@@ -1,22 +1,11 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "fluid": true,
+  "outputDirectory": "public",
   "rewrites": [
     {
       "source": "/ws",
       "destination": "/api/ws"
-    },
-    {
-      "source": "/css/(.*)",
-      "destination": "/public/css/$1"
-    },
-    {
-      "source": "/js/(.*)",
-      "destination": "/public/js/$1"
-    },
-    {
-      "source": "/(.*)",
-      "destination": "/public/index.html"
     }
   ]
 }
