@@ -3,16 +3,20 @@ const { WebSocketServer, WebSocket } = require("ws");
 const { Redis } = require("@upstash/redis");
 const { drawFreshWords } = require("../data/words");
 
-const hasRedis =
-  Boolean(process.env.UPSTASH_REDIS_REST_URL) &&
-  Boolean(process.env.UPSTASH_REDIS_REST_TOKEN);
+const redisUrl =
+  process.env.STORAGE_REST_API_URL ||
+  process.env.UPSTASH_REDIS_REST_URL ||
+  process.env.KV_REST_API_URL;
 
-const redis = hasRedis
-  ? new Redis({
-      url: process.env.UPSTASH_REDIS_REST_URL,
-      token: process.env.UPSTASH_REDIS_REST_TOKEN
-    })
-  : null;
+const redisToken =
+  process.env.STORAGE_REST_API_TOKEN ||
+  process.env.UPSTASH_REDIS_REST_TOKEN ||
+  process.env.KV_REST_API_TOKEN;
+
+const redis =
+  redisUrl && redisToken
+    ? new Redis({ url: redisUrl, token: redisToken })
+    : null;
 
 const memoryRooms = new Map();
 const clients = new Map(); // ws -> { sessionId, roomCode }
