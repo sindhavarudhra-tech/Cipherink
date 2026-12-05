@@ -9,8 +9,8 @@ const toastEl = document.getElementById("toast");
 let toastTimeout = null;
 let currentState = null;
 let countdownTimer = null;
-let reconnectTimer = null;
-let socket = null;
+let pollTimer = null;
+let lastNoticeId = 0;
 
 let sessionId = sessionStorage.getItem("cipherink_session_id") || null;
 let activeRoomCode = sessionStorage.getItem("cipherink_room_code") || null;
@@ -22,19 +22,90 @@ const sketchPad = new SketchPad(
 );
 
 function showToast(msg) {
+  if (!msg) return;
   toastEl.textContent = msg;
   toastEl.classList.remove("hidden");
   clearTimeout(toastTimeout);
   toastTimeout = setTimeout(() => toastEl.classList.add("hidden"), 3000);
 }
 
-function sendEvent(payload) {
-  if (!socket || socket.readyState !== WebSocket.OPEN) {
-    showToast("Reconnecting to server...");
-    connectSocket();
-    return;
+function applyServerState(state) {
+  if (!state) return;
+  currentState = state;
+  activeRoomCode = state.code;
+  sessionStorage.setItem("cipherink_room_code", activeRoomCode);
+
+  if (state.noticeId && state.noticeId !== lastNoticeId && state.notice) {
+    lastNoticeId = state.noticeId;
+    showToast(state.notice);
   }
-  socket.send(JSON.stringify({ ...payload, sessionId }));
+
+  if (state.phase === "lobby") {
+    stopCountdown();
+    switchView("lobby");
+    renderLobby(state);
+  } else if (state.phase === "drawing" || state.phase === "guessing") {
+    switchView("game");
+    renderGame(state);
+    syncCountdown(state);
+  } else if (state.phase === "gameover") {
+    stopCountdown();
+    switchView("gameover");
+    renderGameOver(state);
+  }
+}
+
+async function sendAction(action, payload = {}) {
+  try {
+    const res = await fetch("/api/room", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action,
+        sessionId,
+        code: activeRoomCode,
+        ...payload
+      })
+    });
+    const data = await res.json();
+    if (data.sessionId) {
+      sessionId = data.sessionId;
+      sessionStorage.setItem("cipherink_session_id", sessionId);
+    }
+    if (data.error) {
+      showToast(data.error);
+    }
+    if (data.state) {
+      applyServerState(data.state);
+      startPolling();
+    }
+  } catch {
+    showToast("Network hiccup—retrying...");
+  }
+}
+
+function startPolling() {
+  if (pollTimer) return;
+  pollTimer = setInterval(async () => {
+    if (!activeRoomCode) return;
+    try {
+      const res = await fetch("/api/room", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "sync",
+          sessionId,
+          code: activeRoomCode
+        })
+      });
+      const data = await res.json();
+      if (data.state) {
+        applyServerState(data.state);
+      }
+    } catch {
+      // Ignore transient poll errors
+    }
+  }, 700);
 }
 
 function setTurnBackground(state) {
@@ -78,71 +149,15 @@ function syncCountdown(state) {
     timerEl.textContent = `${secs}s`;
     if (secs <= 0) {
       stopCountdown();
+      sendAction("sync");
     }
   }, 1000);
 }
 
-function connectSocket() {
-  if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) {
-    return;
-  }
-
-  const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-  socket = new WebSocket(`${protocol}//${window.location.host}/ws`);
-
-  socket.addEventListener("open", () => {
-    clearTimeout(reconnectTimer);
-    if (activeRoomCode && sessionId) {
-      sendEvent({ type: "rejoin_room", code: activeRoomCode });
-    }
-  });
-
-  socket.addEventListener("message", (event) => {
-    let msg;
-    try {
-      msg = JSON.parse(event.data);
-    } catch {
-      return;
-    }
-
-    if (msg.type === "session_init" && msg.sessionId && !sessionId) {
-      sessionId = msg.sessionId;
-      sessionStorage.setItem("cipherink_session_id", sessionId);
-    } else if (msg.type === "joined_session") {
-      sessionId = msg.sessionId;
-      activeRoomCode = msg.code;
-      sessionStorage.setItem("cipherink_session_id", sessionId);
-      sessionStorage.setItem("cipherink_room_code", activeRoomCode);
-    } else if (msg.type === "room_state") {
-      currentState = msg.state;
-      activeRoomCode = msg.state.code;
-      sessionStorage.setItem("cipherink_room_code", activeRoomCode);
-
-      if (msg.state.phase === "lobby") {
-        stopCountdown();
-        switchView("lobby");
-        renderLobby(msg.state);
-      } else if (msg.state.phase === "drawing" || msg.state.phase === "guessing") {
-        switchView("game");
-        renderGame(msg.state);
-        syncCountdown(msg.state);
-      } else if (msg.state.phase === "gameover") {
-        stopCountdown();
-        switchView("gameover");
-        renderGameOver(msg.state);
-      }
-    } else if (msg.type === "error_msg") {
-      showToast(msg.message);
-    }
-  });
-
-  socket.addEventListener("close", () => {
-    stopCountdown();
-    reconnectTimer = setTimeout(connectSocket, 1200);
-  });
+if (activeRoomCode && sessionId) {
+  startPolling();
+  sendAction("sync");
 }
-
-connectSocket();
 
 const urlParams = new URLSearchParams(window.location.search);
 const presetRoom = urlParams.get("room");
@@ -153,13 +168,13 @@ if (presetRoom) {
 // HOME ACTIONS
 document.getElementById("btn-create-room").addEventListener("click", () => {
   const nickname = document.getElementById("nickname-input").value;
-  sendEvent({ type: "create_room", nickname });
+  sendAction("create_room", { nickname });
 });
 
 document.getElementById("btn-join-room").addEventListener("click", () => {
   const nickname = document.getElementById("nickname-input").value;
   const code = document.getElementById("room-code-input").value;
-  sendEvent({ type: "join_room", code, nickname });
+  sendAction("join_room", { code, nickname });
 });
 
 // LOBBY ACTIONS
@@ -171,22 +186,21 @@ document.getElementById("btn-copy-invite").addEventListener("click", () => {
 });
 
 document.getElementById("btn-join-red-guesser").addEventListener("click", () => {
-  sendEvent({ type: "select_seat", team: "red", role: "guesser" });
+  sendAction("select_seat", { team: "red", role: "guesser" });
 });
 document.getElementById("btn-join-red-spy").addEventListener("click", () => {
-  sendEvent({ type: "select_seat", team: "red", role: "spymaster" });
+  sendAction("select_seat", { team: "red", role: "spymaster" });
 });
 document.getElementById("btn-join-blue-guesser").addEventListener("click", () => {
-  sendEvent({ type: "select_seat", team: "blue", role: "guesser" });
+  sendAction("select_seat", { team: "blue", role: "guesser" });
 });
 document.getElementById("btn-join-blue-spy").addEventListener("click", () => {
-  sendEvent({ type: "select_seat", team: "blue", role: "spymaster" });
+  sendAction("select_seat", { team: "blue", role: "spymaster" });
 });
 
 ["setting-draw-time", "setting-ink-limit", "setting-starting-team"].forEach((id) => {
   document.getElementById(id).addEventListener("change", () => {
-    sendEvent({
-      type: "update_settings",
+    sendAction("update_settings", {
       settings: {
         drawTime: document.getElementById("setting-draw-time").value,
         inkLimit: document.getElementById("setting-ink-limit").value,
@@ -197,7 +211,7 @@ document.getElementById("btn-join-blue-spy").addEventListener("click", () => {
 });
 
 document.getElementById("btn-start-game").addEventListener("click", () => {
-  sendEvent({ type: "start_game" });
+  sendAction("start_game");
 });
 
 // GAME ACTIONS
@@ -207,19 +221,18 @@ document.getElementById("btn-clear-canvas").addEventListener("click", () => {
 
 document.getElementById("btn-submit-clue").addEventListener("click", () => {
   const clueNumber = document.getElementById("clue-number-select").value;
-  sendEvent({
-    type: "submit_clue",
+  sendAction("submit_clue", {
     clueNumber,
     strokes: sketchPad.strokes
   });
 });
 
 document.getElementById("btn-pass-guesses").addEventListener("click", () => {
-  sendEvent({ type: "end_guessing" });
+  sendAction("end_guessing");
 });
 
 document.getElementById("btn-play-again").addEventListener("click", () => {
-  sendEvent({ type: "play_again" });
+  sendAction("play_again");
 });
 
 // RENDERERS
@@ -236,7 +249,7 @@ function renderLobby(state) {
     const li = document.createElement("li");
     li.className = "roster-item";
     const nameSpan = document.createElement("span");
-    nameSpan.textContent = p.name + (p.id === state.hostId ? " (Host)" : "");
+    nameSpan.textContent = p.name + (p.id === sessionId ? " (Host)" : "");
 
     const roleSpan = document.createElement("span");
     roleSpan.className = `role-tag ${p.role === "spymaster" ? "spy" : ""}`;
@@ -366,7 +379,9 @@ function renderGame(state) {
       overlay.classList.add("hidden");
       spyControls.classList.remove("hidden");
       sketchPad.setCanDraw(true);
-      sketchPad.reset(state.strokes);
+      if (sketchPad.strokes.length === 0 && state.strokes.length > 0) {
+        sketchPad.reset(state.strokes);
+      }
     } else {
       overlay.classList.remove("hidden");
       overlayText.textContent = `${teamName} SPYMASTER IS DRAWING...`;
@@ -403,7 +418,7 @@ function renderGame(state) {
 
     btn.addEventListener("click", () => {
       if (!isActiveGuesser || card.revealed) return;
-      sendEvent({ type: "guess_card", index: card.index });
+      sendAction("guess_card", { index: card.index });
     });
 
     grid.appendChild(btn);
