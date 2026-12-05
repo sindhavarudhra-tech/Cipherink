@@ -1,11 +1,4 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "fluid": true,
-  "outputDirectory": "public",
-  "rewrites": [
-    {
-      "source": "/ws",
-      "destination": "/api/ws"
-    }
-  ]
+  "fluid": true
 }

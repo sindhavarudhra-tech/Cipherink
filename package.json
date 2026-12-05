@@ -2,6 +2,7 @@
   "name": "cipherink",
   "version": "1.0.0",
   "description": "Real-time multiplayer party game combining visual ink clues and Codenames word deduction on Vercel.",
+  "main": "api/ws.js",
   "scripts": {
     "dev": "vercel dev"
   },
