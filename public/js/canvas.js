@@ -1,0 +1,196 @@
+class SketchPad {
+  constructor(canvasEl, inkBarEl, inkLabelEl) {
+    this.canvas = canvasEl;
+    this.ctx = canvasEl.getContext("2d");
+    this.inkBarEl = inkBarEl;
+    this.inkLabelEl = inkLabelEl;
+
+    this.inkLimit = "1600";
+    this.inkUsed = 0;
+    this.strokes = [];
+    this.activeStroke = null;
+    this.isDrawing = false;
+    this.canDraw = false;
+
+    this.bindEvents();
+    this.redraw();
+  }
+
+  setInkLimit(limit) {
+    this.inkLimit = limit === "unlimited" ? "unlimited" : Number(limit) || 1600;
+    this.updateInkUI();
+  }
+
+  isUnlimited() {
+    return this.inkLimit === "unlimited";
+  }
+
+  setCanDraw(enabled) {
+    this.canDraw = Boolean(enabled);
+    if (!this.canDraw) {
+      this.isDrawing = false;
+      this.activeStroke = null;
+    }
+  }
+
+  reset(strokes = []) {
+    this.strokes = Array.isArray(strokes) ? strokes : [];
+    this.activeStroke = null;
+    this.isDrawing = false;
+    this.inkUsed = this.computeTotalLength(this.strokes);
+    this.updateInkUI();
+    this.redraw();
+  }
+
+  clear() {
+    this.strokes = [];
+    this.activeStroke = null;
+    this.isDrawing = false;
+    this.inkUsed = 0;
+    this.updateInkUI();
+    this.redraw();
+  }
+
+  computeTotalLength(strokes) {
+    let total = 0;
+    for (const stroke of strokes) {
+      for (let i = 1; i < stroke.points.length; i++) {
+        const dx = stroke.points[i].x - stroke.points[i - 1].x;
+        const dy = stroke.points[i].y - stroke.points[i - 1].y;
+        total += Math.hypot(dx, dy);
+      }
+    }
+    return total;
+  }
+
+  updateInkUI() {
+    if (this.isUnlimited()) {
+      if (this.inkBarEl) {
+        this.inkBarEl.style.width = "100%";
+        this.inkBarEl.style.background = "#1e5bb8";
+      }
+      if (this.inkLabelEl) {
+        this.inkLabelEl.textContent = "∞";
+      }
+      return;
+    }
+
+    const remaining = Math.max(0, this.inkLimit - this.inkUsed);
+    const pct = Math.round((remaining / this.inkLimit) * 100);
+    if (this.inkBarEl) {
+      this.inkBarEl.style.width = `${pct}%`;
+      this.inkBarEl.style.background = pct < 20 ? "#c83228" : "#d98218";
+    }
+    if (this.inkLabelEl) {
+      this.inkLabelEl.textContent = `${pct}%`;
+    }
+  }
+
+  getPoint(e) {
+    const rect = this.canvas.getBoundingClientRect();
+    const scaleX = this.canvas.width / rect.width;
+    const scaleY = this.canvas.height / rect.height;
+    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+    return {
+      x: (clientX - rect.left) * scaleX,
+      y: (clientY - rect.top) * scaleY
+    };
+  }
+
+  bindEvents() {
+    const start = (e) => {
+      if (!this.canDraw) return;
+      if (!this.isUnlimited() && this.inkUsed >= this.inkLimit) return;
+      e.preventDefault();
+      this.isDrawing = true;
+      const pt = this.getPoint(e);
+      this.activeStroke = {
+        color: "#171717",
+        width: 5,
+        points: [pt]
+      };
+      this.strokes.push(this.activeStroke);
+      this.redraw();
+    };
+
+    const move = (e) => {
+      if (!this.isDrawing || !this.activeStroke) return;
+      e.preventDefault();
+      const pt = this.getPoint(e);
+      const prev = this.activeStroke.points[this.activeStroke.points.length - 1];
+      const segDist = Math.hypot(pt.x - prev.x, pt.y - prev.y);
+
+      if (this.isUnlimited()) {
+        this.activeStroke.points.push(pt);
+        this.inkUsed += segDist;
+        this.updateInkUI();
+        this.redraw();
+        return;
+      }
+
+      const remainingInk = this.inkLimit - this.inkUsed;
+      if (remainingInk <= 0) {
+        this.end();
+        return;
+      }
+
+      if (segDist <= remainingInk) {
+        this.activeStroke.points.push(pt);
+        this.inkUsed += segDist;
+      } else {
+        const ratio = remainingInk / segDist;
+        this.activeStroke.points.push({
+          x: prev.x + (pt.x - prev.x) * ratio,
+          y: prev.y + (pt.y - prev.y) * ratio
+        });
+        this.inkUsed = this.inkLimit;
+        this.isDrawing = false;
+        this.activeStroke = null;
+      }
+
+      this.updateInkUI();
+      this.redraw();
+    };
+
+    const end = () => {
+      this.isDrawing = false;
+      this.activeStroke = null;
+    };
+
+    this.canvas.addEventListener("mousedown", start);
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", end);
+
+    this.canvas.addEventListener("touchstart", start, { passive: false });
+    window.addEventListener("touchmove", move, { passive: false });
+    window.addEventListener("touchend", end);
+  }
+
+  redraw() {
+    this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    this.ctx.lineCap = "round";
+    this.ctx.lineJoin = "round";
+
+    for (const stroke of this.strokes) {
+      if (!stroke.points || stroke.points.length === 0) continue;
+      this.ctx.strokeStyle = stroke.color || "#171717";
+      this.ctx.lineWidth = stroke.width || 5;
+      this.ctx.fillStyle = stroke.color || "#171717";
+
+      if (stroke.points.length === 1) {
+        this.ctx.beginPath();
+        this.ctx.arc(stroke.points[0].x, stroke.points[0].y, (stroke.width || 5) / 2, 0, Math.PI * 2);
+        this.ctx.fill();
+        continue;
+      }
+
+      this.ctx.beginPath();
+      this.ctx.moveTo(stroke.points[0].x, stroke.points[0].y);
+      for (let i = 1; i < stroke.points.length; i++) {
+        this.ctx.lineTo(stroke.points[i].x, stroke.points[i].y);
+      }
+      this.ctx.stroke();
+    }
+  }
+}

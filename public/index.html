@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CIPHERINK — Visual Codenames</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,700;9..144,900&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <div id="toast" class="toast hidden" role="alert"></div>
+
+  <!-- HOME VIEW -->
+  <section id="view-home" class="view active">
+    <div class="tabletop-card home-card">
+      <div class="stamp">TABLETOP PARTY EDITION</div>
+      <h1 class="game-title">CIPHER<span>INK</span></h1>
+      <p class="subtitle">Draw the visual link. Guess the grid. Dodge the Assassin.</p>
+
+      <div class="field-group">
+        <label for="nickname-input">SESSION NICKNAME</label>
+        <input id="nickname-input" type="text" maxlength="18" placeholder="Enter your name..." autocomplete="off" />
+      </div>
+
+      <button id="btn-create-room" class="btn btn-primary" type="button">CREATE NEW ROOM</button>
+
+      <div class="divider"><span>OR JOIN WITH CODE</span></div>
+
+      <div class="join-row">
+        <input id="room-code-input" type="text" maxlength="5" placeholder="ABC23" autocomplete="off" />
+        <button id="btn-join-room" class="btn btn-secondary" type="button">JOIN</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- LOBBY VIEW -->
+  <section id="view-lobby" class="view">
+    <div class="topbar">
+      <div class="room-badge">
+        <span>ROOM</span>
+        <strong id="lobby-room-code">-----</strong>
+        <button id="btn-copy-invite" class="btn-chip" type="button">COPY LINK</button>
+      </div>
+      <div class="player-counter"><span id="lobby-player-count">0</span> / 12 PLAYERS</div>
+    </div>
+
+    <div class="lobby-grid">
+      <div class="team-panel team-red">
+        <div class="team-header">
+          <h2>CRIMSON TEAM</h2>
+          <button id="btn-join-red-guesser" class="btn-mini" type="button">+ GUESSER</button>
+          <button id="btn-join-red-spy" class="btn-mini" type="button">SPYMASTER</button>
+        </div>
+        <ul id="red-players" class="roster-list"></ul>
+      </div>
+
+      <div class="tabletop-card settings-panel">
+        <h2>MATCH SETTINGS</h2>
+        <p class="hint">4–12 players. Each team needs 1 Spymaster and at least 1 Guesser.</p>
+
+        <div class="setting-row">
+          <label for="setting-draw-time">Spymaster Draw Timer</label>
+          <select id="setting-draw-time">
+            <option value="30">30 seconds</option>
+            <option value="45" selected>45 seconds</option>
+            <option value="60">60 seconds</option>
+            <option value="90">90 seconds</option>
+          </select>
+        </div>
+
+        <div class="setting-row">
+          <label for="setting-ink-limit">Ink Meter Budget</label>
+          <select id="setting-ink-limit">
+            <option value="900">Tight Ink (900px)</option>
+            <option value="1600" selected>Standard Ink (1600px)</option>
+            <option value="2800">Generous Ink (2800px)</option>
+            <option value="unlimited">Unlimited Ink (No Limit)</option>
+          </select>
+        </div>
+
+        <div class="setting-row">
+          <label for="setting-starting-team">Starting Team (+1 Word)</label>
+          <select id="setting-starting-team">
+            <option value="random" selected>Random</option>
+            <option value="red">Crimson First</option>
+            <option value="blue">Cobalt First</option>
+          </select>
+        </div>
+
+        <button id="btn-start-game" class="btn btn-primary" type="button" disabled>START MATCH</button>
+      </div>
+
+      <div class="team-panel team-blue">
+        <div class="team-header">
+          <h2>COBALT TEAM</h2>
+          <button id="btn-join-blue-guesser" class="btn-mini" type="button">+ GUESSER</button>
+          <button id="btn-join-blue-spy" class="btn-mini" type="button">SPYMASTER</button>
+        </div>
+        <ul id="blue-players" class="roster-list"></ul>
+      </div>
+    </div>
+
+    <div class="tabletop-card rules-box">
+      <div class="rules-header">
+        <span class="stamp">FIELD MANUAL</span>
+        <h2>HOW TO PLAY CIPHERINK</h2>
+      </div>
+      <div class="rules-grid">
+        <div class="rule-card">
+          <div class="rule-step">01 · ROLES</div>
+          <h3>Spymaster vs. Guessers</h3>
+          <p>Each team has <strong>1 Spymaster</strong> (sees the secret color key for all 25 words) and <strong>1+ Guessers</strong> (only see unrevealed words).</p>
+        </div>
+        <div class="rule-card">
+          <div class="rule-step">02 · SKETCH CLUE</div>
+          <h3>Draw & Lock Before Time Ends</h3>
+          <p>The active Spymaster sketches a visual clue within the <strong>Ink Limit</strong> and picks a <strong>Clue Count</strong>. If the timer hits <strong>0s</strong>, the turn is cancelled and passes to the other team.</p>
+        </div>
+        <div class="rule-card">
+          <div class="rule-step">03 · DEDUCE</div>
+          <h3>Tap Your Team's Words</h3>
+          <p>Guessers get up to <strong>Clue Count + 1</strong> guesses. Finding your team's word lets you keep guessing; hitting a neutral or enemy word ends your turn immediately.</p>
+        </div>
+        <div class="rule-card rule-danger">
+          <div class="rule-step">04 · WIN OR BUST</div>
+          <h3>Avoid the Black Assassin</h3>
+          <p>First team to uncover all their agents wins. Tapping the <strong>black Assassin card</strong> causes an instant loss for your team.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- GAME BOARD VIEW -->
+  <section id="view-game" class="view">
+    <header class="hud-bar">
+      <div class="score-pill red-pill">
+        <span>CRIMSON LEFT</span>
+        <strong id="score-red">9</strong>
+      </div>
+
+      <div id="turn-banner" class="turn-banner">
+        <div class="turn-info">
+          <span id="turn-team-label">CRIMSON TEAM TURN</span>
+          <strong id="turn-phase-label">SPYMASTER DRAWING</strong>
+        </div>
+        <button id="btn-pass-guesses" class="btn btn-secondary btn-sm hidden" type="button">END GUESSING</button>
+      </div>
+
+      <div class="score-pill blue-pill">
+        <span>COBALT LEFT</span>
+        <strong id="score-blue">8</strong>
+      </div>
+    </header>
+
+    <div class="game-layout">
+      <main class="board-column">
+        <div id="word-grid" class="word-grid"></div>
+
+        <div class="game-rosters">
+          <div class="game-roster-box roster-red">
+            <div class="game-roster-title">CRIMSON ROSTER</div>
+            <ul id="game-red-players" class="mini-roster-list"></ul>
+          </div>
+          <div class="game-roster-box roster-blue">
+            <div class="game-roster-title">COBALT ROSTER</div>
+            <ul id="game-blue-players" class="mini-roster-list"></ul>
+          </div>
+        </div>
+      </main>
+
+      <aside class="canvas-column tabletop-card">
+        <div class="canvas-meta">
+          <div class="timer-box">
+            <span>TIMER</span>
+            <strong id="draw-timer">--s</strong>
+          </div>
+          <div class="ink-box">
+            <div class="ink-label">
+              <span>INK METER</span>
+              <strong id="ink-percent">100%</strong>
+            </div>
+            <div class="ink-track">
+              <div id="ink-bar" class="ink-fill" style="width: 100%;"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="canvas-frame">
+          <canvas id="sketch-canvas" width="520" height="380"></canvas>
+          <div id="canvas-overlay" class="canvas-overlay">
+            <span id="overlay-text">HIDDEN WHILE DRAWING</span>
+          </div>
+        </div>
+
+        <div id="spymaster-controls" class="spymaster-controls hidden">
+          <div class="tool-row">
+            <button id="btn-clear-canvas" class="btn btn-secondary btn-sm" type="button">CLEAR CANVAS</button>
+            <label class="clue-picker">
+              <span>CLUE COUNT:</span>
+              <select id="clue-number-select">
+                <option value="1" selected>1</option>
+                <option value="2">2</option>
+                <option value="3">3</option>
+                <option value="4">4</option>
+                <option value="5">5</option>
+                <option value="6">6</option>
+                <option value="7">7</option>
+                <option value="8">8</option>
+                <option value="9">9</option>
+                <option value="0">0</option>
+              </select>
+            </label>
+          </div>
+          <button id="btn-submit-clue" class="btn btn-primary" type="button">REVEAL DRAWING & LOCK CLUE</button>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- GAME OVER VIEW -->
+  <section id="view-gameover" class="view">
+    <div class="tabletop-card gameover-card">
+      <div id="winner-stamp" class="stamp">MATCH COMPLETE</div>
+      <h1 id="winner-title" class="game-title">CRIMSON WINS</h1>
+      <p id="winner-reason" class="subtitle"></p>
+      <div id="final-grid" class="word-grid final-grid"></div>
+      <button id="btn-play-again" class="btn btn-primary hidden" type="button">PLAY AGAIN & SHUFFLE TEAMS</button>
+      <p id="waiting-rematch-msg" class="hint">Waiting for room host to start a shuffled rematch...</p>
+    </div>
+  </section>
+
+  <script src="/js/canvas.js"></script>
+  <script src="/js/app.js"></script>
+</body>
+</html>
