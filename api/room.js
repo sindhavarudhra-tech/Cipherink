@@ -1,25 +1,23 @@
-const { Redis } = require("@upstash/redis");
+const { DynamoDBClient } = require("@aws-sdk/client-dynamodb");
+const {
+  DynamoDBDocumentClient,
+  GetCommand,
+  PutCommand
+} = require("@aws-sdk/lib-dynamodb");
 const { drawFreshWords } = require("../data/words");
 
-const redisUrl =
-  process.env.STORAGE_REST_API_URL ||
-  process.env.UPSTASH_REDIS_REST_URL ||
-  process.env.KV_REST_API_URL;
+const TABLE_NAME = process.env.TABLE_NAME || "cipherink-db";
+const ROOM_TTL_SECONDS = 60 * 60 * 6;
 
-const redisToken =
-  process.env.STORAGE_REST_API_TOKEN ||
-  process.env.UPSTASH_REDIS_REST_TOKEN ||
-  process.env.KV_REST_API_TOKEN;
-
-const redis =
-  redisUrl && redisToken
-    ? new Redis({ url: redisUrl, token: redisToken })
-    : null;
+const ddbClient = new DynamoDBClient({});
+const ddb = DynamoDBDocumentClient.from(ddbClient, {
+  marshallOptions: { removeUndefinedValues: true }
+});
 
 const memoryRooms = new Map();
 
-function roomKey(code) {
-  return `cipherink:room:${code}`;
+function roomPk(code) {
+  return `ROOM#${code}`;
 }
 
 function makeSessionId() {
@@ -28,19 +26,43 @@ function makeSessionId() {
 
 async function getRoom(code) {
   if (!code) return null;
-  if (redis) {
-    return await redis.get(roomKey(code));
+  const cleanCode = code.trim().toUpperCase();
+  try {
+    const res = await ddb.send(
+      new GetCommand({
+        TableName: TABLE_NAME,
+        Key: { pk: roomPk(cleanCode), sk: "STATE" }
+      })
+    );
+    return res.Item ? res.Item.room : null;
+  } catch (err) {
+    console.error("DynamoDB getRoom error:", err);
+    return memoryRooms.get(cleanCode) || null;
   }
-  return memoryRooms.get(code) || null;
 }
 
 async function saveRoom(room) {
   if (!room || !room.code) return;
-  if (redis) {
-    await redis.set(roomKey(room.code), room, { ex: 60 * 60 * 6 });
-  } else {
-    memoryRooms.set(room.code, room);
+  const cleanCode = room.code.trim().toUpperCase();
+  room.code = cleanCode;
+  const ttl = Math.floor(Date.now() / 1000) + ROOM_TTL_SECONDS;
+
+  try {
+    await ddb.send(
+      new PutCommand({
+        TableName: TABLE_NAME,
+        Item: {
+          pk: roomPk(cleanCode),
+          sk: "STATE",
+          room,
+          ttl
+        }
+      })
+    );
+  } catch (err) {
+    console.error("DynamoDB saveRoom error:", err);
   }
+  memoryRooms.set(cleanCode, room);
 }
 
 function generateRoomCode() {
@@ -189,39 +211,13 @@ function sanitizeRoomForPlayer(room, sessionId) {
   };
 }
 
-module.exports = async (req, res) => {
-  res.setHeader("Content-Type", "application/json; charset=utf-8");
-
-  if (req.method !== "POST") {
-    res.statusCode = 405;
-    res.end(JSON.stringify({ error: "Method not allowed" }));
-    return;
-  }
-
-  let body = req.body;
-  if (!body || typeof body === "string") {
-    try {
-      const raw = await new Promise((resolve, reject) => {
-        let data = "";
-        req.on("data", (chunk) => (data += chunk));
-        req.on("end", () => resolve(data));
-        req.on("error", reject);
-      });
-      body = raw ? JSON.parse(raw) : {};
-    } catch {
-      res.statusCode = 400;
-      res.end(JSON.stringify({ error: "Invalid JSON" }));
-      return;
-    }
-  }
-
+async function processRoomAction(body) {
   const action = body.action;
 
   if (action === "create_room") {
     const cleanName = (body.nickname || "").trim().slice(0, 18);
     if (!cleanName) {
-      res.end(JSON.stringify({ error: "Enter a nickname first." }));
-      return;
+      return { error: "Enter a nickname first." };
     }
 
     const sessionId = makeSessionId();
@@ -262,36 +258,30 @@ module.exports = async (req, res) => {
     };
 
     await saveRoom(room);
-    res.end(
-      JSON.stringify({
-        sessionId,
-        code,
-        state: sanitizeRoomForPlayer(room, sessionId)
-      })
-    );
-    return;
+    return {
+      sessionId,
+      code,
+      room,
+      state: sanitizeRoomForPlayer(room, sessionId)
+    };
   }
 
   if (action === "join_room") {
     const cleanCode = (body.code || "").trim().toUpperCase();
     const cleanName = (body.nickname || "").trim().slice(0, 18);
     if (!cleanName) {
-      res.end(JSON.stringify({ error: "Enter a nickname first." }));
-      return;
+      return { error: "Enter a nickname first." };
     }
 
     const room = await getRoom(cleanCode);
     if (!room) {
-      res.end(JSON.stringify({ error: "Room not found or already closed." }));
-      return;
+      return { error: "Room not found or already closed." };
     }
     if (room.players.length >= 12) {
-      res.end(JSON.stringify({ error: "Room is full (max 12)." }));
-      return;
+      return { error: "Room is full (max 12)." };
     }
     if (room.phase !== "lobby") {
-      res.end(JSON.stringify({ error: "Game already in progress." }));
-      return;
+      return { error: "Game already in progress." };
     }
 
     const sessionId = makeSessionId();
@@ -307,22 +297,19 @@ module.exports = async (req, res) => {
     });
 
     await saveRoom(room);
-    res.end(
-      JSON.stringify({
-        sessionId,
-        code: cleanCode,
-        state: sanitizeRoomForPlayer(room, sessionId)
-      })
-    );
-    return;
+    return {
+      sessionId,
+      code: cleanCode,
+      room,
+      state: sanitizeRoomForPlayer(room, sessionId)
+    };
   }
 
   const sessionId = body.sessionId;
   const code = (body.code || "").trim().toUpperCase();
   const room = await getRoom(code);
   if (!room) {
-    res.end(JSON.stringify({ error: "Room not found or expired." }));
-    return;
+    return { error: "Room not found or expired." };
   }
 
   const expired = checkAndApplyExpiredDrawTurn(room);
@@ -332,13 +319,11 @@ module.exports = async (req, res) => {
     if (expired) {
       await saveRoom(room);
     }
-    res.end(JSON.stringify({ state: sanitizeRoomForPlayer(room, sessionId) }));
-    return;
+    return { room, state: sanitizeRoomForPlayer(room, sessionId) };
   }
 
   if (!player) {
-    res.end(JSON.stringify({ state: sanitizeRoomForPlayer(room, sessionId) }));
-    return;
+    return { room, state: sanitizeRoomForPlayer(room, sessionId) };
   }
 
   if (action === "select_seat" && room.phase === "lobby") {
@@ -347,13 +332,11 @@ module.exports = async (req, res) => {
         (p) => p.team === body.team && p.role === "spymaster" && p.id !== sessionId
       );
       if (existingSpy) {
-        res.end(
-          JSON.stringify({
-            error: "That team already has a Spymaster.",
-            state: sanitizeRoomForPlayer(room, sessionId)
-          })
-        );
-        return;
+        return {
+          error: "That team already has a Spymaster.",
+          room,
+          state: sanitizeRoomForPlayer(room, sessionId)
+        };
       }
     }
     player.team = body.team;
@@ -379,13 +362,11 @@ module.exports = async (req, res) => {
     const blueGuess = room.players.filter((p) => p.team === "blue" && p.role === "guesser");
 
     if (redSpy.length !== 1 || blueSpy.length !== 1 || redGuess.length < 1 || blueGuess.length < 1) {
-      res.end(
-        JSON.stringify({
-          error: "Need 1 Spymaster and at least 1 Guesser on both Red and Blue teams.",
-          state: sanitizeRoomForPlayer(room, sessionId)
-        })
-      );
-      return;
+      return {
+        error: "Need 1 Spymaster and at least 1 Guesser on both Red and Blue teams.",
+        room,
+        state: sanitizeRoomForPlayer(room, sessionId)
+      };
     }
 
     const { cards, startingTeam, usedWords } = createBoard(
@@ -455,5 +436,44 @@ module.exports = async (req, res) => {
     await saveRoom(room);
   }
 
-  res.end(JSON.stringify({ state: sanitizeRoomForPlayer(room, sessionId) }));
+  return { room, state: sanitizeRoomForPlayer(room, sessionId) };
+}
+
+// HTTP handler compatibility (local / POST)
+module.exports = async (req, res) => {
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
+
+  if (req.method !== "POST") {
+    res.statusCode = 405;
+    res.end(JSON.stringify({ error: "Method not allowed" }));
+    return;
+  }
+
+  let body = req.body;
+  if (!body || typeof body === "string") {
+    try {
+      const raw = await new Promise((resolve, reject) => {
+        let data = "";
+        req.on("data", (chunk) => (data += chunk));
+        req.on("end", () => resolve(data));
+        req.on("error", reject);
+      });
+      body = raw ? JSON.parse(raw) : {};
+    } catch {
+      res.statusCode = 400;
+      res.end(JSON.stringify({ error: "Invalid JSON" }));
+      return;
+    }
+  }
+
+  const result = await processRoomAction(body);
+  const { room, ...payload } = result;
+  res.end(JSON.stringify(payload));
 };
+
+module.exports.getRoom = getRoom;
+module.exports.saveRoom = saveRoom;
+module.exports.sanitizeRoomForPlayer = sanitizeRoomForPlayer;
+module.exports.processRoomAction = processRoomAction;
+module.exports.ddb = ddb;
+module.exports.TABLE_NAME = TABLE_NAME;
