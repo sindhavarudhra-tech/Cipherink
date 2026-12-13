@@ -1,3 +1,6 @@
+const ROOM_WS_URL = window.CIPHERINK_ROOM_WS_URL || "wss://YOUR_ROOM_WS_URL";
+const CANVAS_WS_URL = window.CIPHERINK_CANVAS_WS_URL || "wss://YOUR_CANVAS_WS_URL";
+
 const views = {
   home: document.getElementById("view-home"),
   lobby: document.getElementById("view-lobby"),
@@ -9,16 +12,53 @@ const toastEl = document.getElementById("toast");
 let toastTimeout = null;
 let currentState = null;
 let countdownTimer = null;
-let pollTimer = null;
 let lastNoticeId = 0;
 
 let sessionId = sessionStorage.getItem("cipherink_session_id") || null;
 let activeRoomCode = sessionStorage.getItem("cipherink_room_code") || null;
 
+let roomSocket = null;
+let roomSocketReady = false;
+let pendingRoomMessages = [];
+let roomReconnectTimer = null;
+
+let canvasSocket = null;
+let canvasSocketReady = false;
+let pendingCanvasMessages = [];
+let canvasReconnectTimer = null;
+
+function hasConfiguredWsUrl(url) {
+  return typeof url === "string" && url.startsWith("wss://") && !url.includes("YOUR_");
+}
+
+function sendCanvasSocketMessage(payload) {
+  if (!hasConfiguredWsUrl(CANVAS_WS_URL)) return;
+  const msg = JSON.stringify({
+    sessionId,
+    code: activeRoomCode,
+    ...payload
+  });
+  if (canvasSocket && canvasSocketReady && canvasSocket.readyState === WebSocket.OPEN) {
+    canvasSocket.send(msg);
+  } else {
+    pendingCanvasMessages.push(msg);
+  }
+}
+
 const sketchPad = new SketchPad(
   document.getElementById("sketch-canvas"),
   document.getElementById("ink-bar"),
-  document.getElementById("ink-percent")
+  document.getElementById("ink-percent"),
+  {
+    onStrokeComplete: (stroke) => {
+      if (!activeRoomCode || !sessionId) return;
+      sendCanvasSocketMessage({ action: "draw_stroke", stroke });
+    },
+    onClearCanvas: () => {
+      if (!activeRoomCode || !sessionId) return;
+      sendCanvasSocketMessage({ action: "clear_canvas" });
+    }
+  }
 );
 
 function showToast(msg) {
@@ -27,6 +67,127 @@ function showToast(msg) {
   toastEl.classList.remove("hidden");
   clearTimeout(toastTimeout);
   toastTimeout = setTimeout(() => toastEl.classList.add("hidden"), 3000);
+}
+
+function registerCanvasRoom() {
+  if (activeRoomCode && sessionId) {
+    sendCanvasSocketMessage({
+      action: "register_canvas",
+      code: activeRoomCode,
+      sessionId
+    });
+  }
+}
+
+function connectCanvasSocket() {
+  if (!hasConfiguredWsUrl(CANVAS_WS_URL)) return;
+  if (
+    canvasSocket &&
+    (canvasSocket.readyState === WebSocket.OPEN || canvasSocket.readyState === WebSocket.CONNECTING)
+  ) {
+    return;
+  }
+
+  canvasSocket = new WebSocket(CANVAS_WS_URL);
+
+  canvasSocket.addEventListener("open", () => {
+    canvasSocketReady = true;
+    clearTimeout(canvasReconnectTimer);
+    registerCanvasRoom();
+    while (pendingCanvasMessages.length > 0) {
+      const queued = pendingCanvasMessages.shift();
+      canvasSocket.send(queued);
+    }
+  });
+
+  canvasSocket.addEventListener("message", (event) => {
+    try {
+      const data = JSON.parse(event.data);
+      const me = currentState?.players?.find((p) => p.id === sessionId);
+      const isDrawingSpy =
+        currentState &&
+        currentState.phase === "drawing" &&
+        me &&
+        me.role === "spymaster" &&
+        me.team === currentState.turnTeam;
+
+      if (data.type === "stroke_added" && data.stroke && !isDrawingSpy) {
+        sketchPad.appendRemoteStroke(data.stroke);
+      } else if (data.type === "canvas_cleared" && !isDrawingSpy) {
+        sketchPad.clear(false);
+      }
+    } catch {
+      // Ignore malformed canvas socket frame
+    }
+  });
+
+  canvasSocket.addEventListener("close", () => {
+    canvasSocketReady = false;
+    canvasReconnectTimer = setTimeout(connectCanvasSocket, 1500);
+  });
+
+  canvasSocket.addEventListener("error", () => {
+    canvasSocketReady = false;
+  });
+}
+
+function connectRoomSocket() {
+  if (!hasConfiguredWsUrl(ROOM_WS_URL)) return;
+  if (
+    roomSocket &&
+    (roomSocket.readyState === WebSocket.OPEN || roomSocket.readyState === WebSocket.CONNECTING)
+  ) {
+    return;
+  }
+
+  roomSocket = new WebSocket(ROOM_WS_URL);
+
+  roomSocket.addEventListener("open", () => {
+    roomSocketReady = true;
+    clearTimeout(roomReconnectTimer);
+    while (pendingRoomMessages.length > 0) {
+      const queued = pendingRoomMessages.shift();
+      roomSocket.send(queued);
+    }
+    if (activeRoomCode && sessionId) {
+      roomSocket.send(
+        JSON.stringify({
+          action: "sync",
+          sessionId,
+          code: activeRoomCode
+        })
+      );
+    }
+    connectCanvasSocket();
+  });
+
+  roomSocket.addEventListener("message", (event) => {
+    try {
+      const data = JSON.parse(event.data);
+      if (data.sessionId) {
+        sessionId = data.sessionId;
+        sessionStorage.setItem("cipherink_session_id", sessionId);
+      }
+      if (data.error) {
+        showToast(data.error);
+      }
+      if (data.state) {
+        applyServerState(data.state);
+        registerCanvasRoom();
+      }
+    } catch {
+      // Ignore malformed room socket frame
+    }
+  });
+
+  roomSocket.addEventListener("close", () => {
+    roomSocketReady = false;
+    roomReconnectTimer = setTimeout(connectRoomSocket, 1500);
+  });
+
+  roomSocket.addEventListener("error", () => {
+    roomSocketReady = false;
+  });
 }
 
 function applyServerState(state) {
@@ -56,16 +217,29 @@ function applyServerState(state) {
 }
 
 async function sendAction(action, payload = {}) {
+  const message = {
+    action,
+    sessionId,
+    code: activeRoomCode,
+    ...payload
+  };
+
+  if (hasConfiguredWsUrl(ROOM_WS_URL)) {
+    connectRoomSocket();
+    const serialized = JSON.stringify(message);
+    if (roomSocket && roomSocketReady && roomSocket.readyState === WebSocket.OPEN) {
+      roomSocket.send(serialized);
+    } else {
+      pendingRoomMessages.push(serialized);
+    }
+    return;
+  }
+
   try {
     const res = await fetch("/api/room", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action,
-        sessionId,
-        code: activeRoomCode,
-        ...payload
-      })
+      body: JSON.stringify(message)
     });
     const data = await res.json();
     if (data.sessionId) {
@@ -77,35 +251,10 @@ async function sendAction(action, payload = {}) {
     }
     if (data.state) {
       applyServerState(data.state);
-      startPolling();
     }
   } catch {
     showToast("Network hiccup—retrying...");
   }
-}
-
-function startPolling() {
-  if (pollTimer) return;
-  pollTimer = setInterval(async () => {
-    if (!activeRoomCode) return;
-    try {
-      const res = await fetch("/api/room", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "sync",
-          sessionId,
-          code: activeRoomCode
-        })
-      });
-      const data = await res.json();
-      if (data.state) {
-        applyServerState(data.state);
-      }
-    } catch {
-      // Ignore transient poll errors
-    }
-  }, 700);
 }
 
 function setTurnBackground(state) {
@@ -154,8 +303,12 @@ function syncCountdown(state) {
   }, 1000);
 }
 
+if (hasConfiguredWsUrl(ROOM_WS_URL)) {
+  connectRoomSocket();
+  connectCanvasSocket();
+}
+
 if (activeRoomCode && sessionId) {
-  startPolling();
   sendAction("sync");
 }
 
@@ -216,7 +369,7 @@ document.getElementById("btn-start-game").addEventListener("click", () => {
 
 // GAME ACTIONS
 document.getElementById("btn-clear-canvas").addEventListener("click", () => {
-  sketchPad.clear();
+  sketchPad.clear(true);
 });
 
 document.getElementById("btn-submit-clue").addEventListener("click", () => {
@@ -392,7 +545,7 @@ function renderGame(state) {
       overlayText.textContent = `${teamName} SPYMASTER IS DRAWING...`;
       spyControls.classList.add("hidden");
       sketchPad.setCanDraw(false);
-      sketchPad.clear();
+      sketchPad.clear(false);
     }
   } else {
     overlay.classList.add("hidden");

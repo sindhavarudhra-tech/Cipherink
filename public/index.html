@@ -229,9 +229,11 @@
       <p id="waiting-rematch-msg" class="hint">Waiting for room host to start a shuffled rematch...</p>
     </div>
   </section>
-
+  <script>
+    window.CIPHERINK_ROOM_WS_URL = "wss://YOUR_ROOM_WS_URL";
+    window.CIPHERINK_CANVAS_WS_URL = "wss://YOUR_CANVAS_WS_URL";
+  </script>
   <script src="/js/canvas.js"></script>
-<script src="/js/app.js"></script>
-<script defer src="/_vercel/insights/script.js"></script>
+  <script src="/js/app.js"></script>
 </body>
 </html>

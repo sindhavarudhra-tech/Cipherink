@@ -1,5 +1,5 @@
 class SketchPad {
-  constructor(canvasEl, inkBarEl, inkLabelEl) {
+  constructor(canvasEl, inkBarEl, inkLabelEl, options = {}) {
     this.canvas = canvasEl;
     this.ctx = canvasEl.getContext("2d");
     this.inkBarEl = inkBarEl;
@@ -11,6 +11,9 @@ class SketchPad {
     this.activeStroke = null;
     this.isDrawing = false;
     this.canDraw = false;
+
+    this.onStrokeComplete = options.onStrokeComplete || null;
+    this.onClearCanvas = options.onClearCanvas || null;
 
     this.bindEvents();
     this.redraw();
@@ -48,13 +51,27 @@ class SketchPad {
     this.redraw();
   }
 
-  clear() {
+  appendRemoteStroke(stroke) {
+    if (!stroke || !Array.isArray(stroke.points) || stroke.points.length === 0) return;
+    this.strokes.push({
+      ...stroke,
+      points: [...stroke.points]
+    });
+    this.inkUsed = this.computeTotalLength(this.strokes);
+    this.updateInkUI();
+    this.redraw();
+  }
+
+  clear(emitRemote = false) {
     this.strokes = [];
     this.activeStroke = null;
     this.isDrawing = false;
     this.inkUsed = 0;
     this.updateInkUI();
     this.redraw();
+    if (emitRemote && typeof this.onClearCanvas === "function") {
+      this.onClearCanvas();
+    }
   }
 
   computeTotalLength(strokes) {
@@ -107,6 +124,15 @@ class SketchPad {
 
   bindEvents() {
     const end = () => {
+      if (this.isDrawing && this.activeStroke && this.activeStroke.points.length > 0) {
+        const finishedStroke = {
+          ...this.activeStroke,
+          points: [...this.activeStroke.points]
+        };
+        if (typeof this.onStrokeComplete === "function") {
+          this.onStrokeComplete(finishedStroke);
+        }
+      }
       this.isDrawing = false;
       this.activeStroke = null;
     };
