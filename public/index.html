@@ -233,8 +233,9 @@
   <script src="/js/canvas.js"></script>
 <script src="/js/app.js"></script>
 <script>
-  window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
+  import { inject } from "@vercel/analytics"
+
+  inject()
 </script>
-<script defer src="/_vercel/insights/script.js"></script>
 </body>
 </html>
